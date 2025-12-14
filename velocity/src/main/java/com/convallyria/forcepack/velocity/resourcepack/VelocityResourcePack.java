@@ -19,16 +19,35 @@ public final class VelocityResourcePack extends ResourcePack {
     private final ForcePackVelocity velocityPlugin;
     private final String server;
     private final @Nullable String group;
+    private final boolean fallback;
+    private @Nullable VelocityResourcePack fallbackPack;
 
     public VelocityResourcePack(final ForcePackVelocity plugin, final String server, String url, String hash, int size, @Nullable String group, @Nullable ResourcePackVersion version) {
+        this(plugin, server, url, hash, size, group, version, false);
+    }
+
+    public VelocityResourcePack(final ForcePackVelocity plugin, final String server, String url, String hash, int size, @Nullable String group, @Nullable ResourcePackVersion version, boolean fallback) {
         super(plugin, server, url, hash, size, version);
         this.velocityPlugin = plugin;
         this.server = server;
         this.group = group;
+        this.fallback = fallback;
     }
 
     public @Nullable String getGroup() {
         return group;
+    }
+
+    public boolean isFallback() {
+        return fallback;
+    }
+
+    public Optional<VelocityResourcePack> getFallbackPack() {
+        return Optional.ofNullable(fallbackPack);
+    }
+
+    public void setFallbackPack(@Nullable VelocityResourcePack fallbackPack) {
+        this.fallbackPack = fallbackPack;
     }
 
     @Override

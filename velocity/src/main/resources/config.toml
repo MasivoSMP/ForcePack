@@ -95,6 +95,7 @@ debug = false
     enable = false
     # The URL of the global pack
     url = "https://www.convallyria.com/files/BlankPack.zip"
+    fallback_url = "https://www.convallyria.com/files/BlankPack.zip" # Optional fallback URL if the main one fails
     # The SHA-1 hash of the global pack file
     hash = "118AFFFC54CDCD308702F81BA24E03223F15FE5F"
     # Whether to automatically generate the SHA-1 hash. This is not recommended for security and reliability.

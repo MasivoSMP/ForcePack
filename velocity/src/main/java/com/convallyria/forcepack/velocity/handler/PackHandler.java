@@ -8,6 +8,7 @@ import com.convallyria.forcepack.api.utils.GeyserUtil;
 import com.convallyria.forcepack.velocity.ForcePackVelocity;
 import com.convallyria.forcepack.velocity.config.VelocityConfig;
 import com.convallyria.forcepack.velocity.player.ForcePackVelocityPlayer;
+import com.convallyria.forcepack.velocity.resourcepack.VelocityResourcePack;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.Player;
@@ -92,6 +93,24 @@ public final class PackHandler {
         waiting.remove(player.getUniqueId());
     }
 
+    private void cancelPendingPack(Player player, UUID packId) {
+        final Set<PendingResourcePackSend> pending = pendingTasks.get(player.getUniqueId());
+        if (pending == null) return;
+
+        pending.removeIf(pendingSend -> {
+            if (pendingSend.getResourcePack().getUUID().equals(packId)) {
+                pendingSend.getTask().cancel();
+                plugin.log("Cancelled pending resource pack send for %s (%s)", player.getUsername(), packId);
+                return true;
+            }
+            return false;
+        });
+
+        if (pending.isEmpty()) {
+            pendingTasks.remove(player.getUniqueId());
+        }
+    }
+
     private void addToWaiting(Player player, @NonNull ResourcePack pack) {
         waiting.compute(player.getUniqueId(), (a, existing) -> {
             ForcePackPlayer newPlayer = existing != null ? existing : new ForcePackVelocityPlayer(plugin, player);
@@ -124,11 +143,11 @@ public final class PackHandler {
         final ServerInfo serverInfo = server.getServerInfo();
         final ProtocolVersion protocolVersion = player.getProtocolVersion();
         final int protocol = protocolVersion.getProtocol();
-        plugin.getPacksByServerAndVersion(serverInfo.getName(), protocolVersion).ifPresentOrElse(resourcePacks -> {
-            final boolean forceApply = protocol != ProtocolVersion.MINECRAFT_1_20_2.getProtocol() && plugin.getConfig().getBoolean("force-constant-download", false);
-            if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
-                // Get all packs the player has applied and remove any not on this server!
-                player.getAppliedResourcePacks().stream().filter(pack -> forceApply || resourcePacks.stream().noneMatch(pack2 -> pack2.getUUID().equals(pack.getId()))).forEach(toRemove -> {
+            plugin.getPacksByServerAndVersion(serverInfo.getName(), protocolVersion).ifPresentOrElse(resourcePacks -> {
+                final boolean forceApply = protocol != ProtocolVersion.MINECRAFT_1_20_2.getProtocol() && plugin.getConfig().getBoolean("force-constant-download", false);
+                if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
+                    // Get all packs the player has applied and remove any not on this server!
+                    player.getAppliedResourcePacks().stream().filter(pack -> forceApply || resourcePacks.stream().noneMatch(pack2 -> pack2.getUUID().equals(pack.getId()))).forEach(toRemove -> {
                     plugin.log("Removing resource pack %s from %s", toRemove.getId(), player.getUsername());
                     player.removeResourcePacks(toRemove.getId());
                 });
@@ -162,7 +181,7 @@ public final class PackHandler {
                 }
 
                 return true;
-            }).forEach(toApply -> this.runSetPackTask(player, toApply, protocol));
+            }).forEach(toApply -> this.schedulePackSend(player, toApply, protocol));
         }, () -> {
             // 1.20.3+ allows us to simply clear all their applied resource packs!
             if (protocol >= ProtocolVersion.MINECRAFT_1_20_3.getProtocol()) {
@@ -199,6 +218,18 @@ public final class PackHandler {
                 }
             });
         });
+    }
+
+    public void schedulePackSend(Player player, ResourcePack resourcePack, int protocol) {
+        runSetPackTask(player, resourcePack, protocol);
+    }
+
+    public void sendFallbackPack(Player player, VelocityResourcePack failedPack, VelocityResourcePack fallbackPack) {
+        plugin.log("Attempting fallback resource pack for %s", player.getUsername());
+        cancelPendingPack(player, failedPack.getUUID());
+        processWaitingResourcePack(player, failedPack.getUUID());
+        final int protocol = player.getProtocolVersion().getProtocol();
+        schedulePackSend(player, fallbackPack, protocol);
     }
 
     private void runSetPackTask(Player player, ResourcePack resourcePack, int protocol) {

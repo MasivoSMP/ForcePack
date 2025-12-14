@@ -51,20 +51,30 @@ public class ResourcePackListener {
         final UUID id = packInfo == null ? null : packInfo.getId();
         if (id != null) plugin.log(player.getUsername() + " sent response id '%s'", id.toString());
 
-        if ((packInfo != null && packInfo.getOrigin() != ResourcePackInfo.Origin.PLUGIN_ON_PROXY) || !plugin.getPackHandler().isWaitingFor(player, id)) {
+        if (packInfo != null && packInfo.getOrigin() != ResourcePackInfo.Origin.PLUGIN_ON_PROXY) {
+            plugin.log("Resource pack with URL %s and ID %s was sent from a downstream server! This is unsupported behaviour.", packInfo.getUrl(), id);
+            return;
+        }
+
+        if (!plugin.getPackHandler().isWaitingFor(player, id)) {
             plugin.log("Resource pack with URL %s and ID %s was sent from a downstream server! This is unsupported behaviour.", packInfo == null ? "(unknown: legacy)" : packInfo.getUrl(), id);
             return;
         }
 
-        // If on 1.20.3+, use UUID to find the resource pack
-        // Otherwise, it's a singular resource pack, just filter to what is the first (and can only be) the first element.
-        final Set<ResourcePack> packsByServer = plugin.getPacksByServerAndVersion(serverName, player.getProtocolVersion()).orElse(null);
-        ResourcePack packByServer = packsByServer == null ? null : packsByServer.stream()
-                .filter(pack -> player.getProtocolVersion().getProtocol() < ProtocolVersion.MINECRAFT_1_20_3.getProtocol() || pack.getUUID().equals(id))
-                .findFirst().orElse(null);
+        final ResourcePack packByServer = resolvePack(player, packInfo, serverName);
         if (packByServer == null) {
             plugin.log("%s does not have a resource pack matching %s, ignoring status %s.", serverName, id == null ? "null" : id.toString(), status.toString());
             return;
+        }
+
+        if (status == PlayerResourcePackStatusEvent.Status.FAILED_DOWNLOAD && packByServer instanceof VelocityResourcePack) {
+            final VelocityResourcePack velocityPack = (VelocityResourcePack) packByServer;
+            if (!velocityPack.isFallback() && velocityPack.getFallbackPack().isPresent()) {
+                plugin.getPackHandler().sendFallbackPack(player, velocityPack, velocityPack.getFallbackPack().get());
+                return;
+            } else if (velocityPack.isFallback()) {
+                plugin.log("Fallback resource pack failed for %s", player.getUsername());
+            }
         }
 
         boolean geyser = plugin.getConfig().getBoolean("geyser") && GeyserUtil.isBedrockPlayer(player.getUniqueId());
@@ -126,6 +136,39 @@ public class ResourcePackListener {
         } else {
             player.sendMessage(component);
         }
+    }
+
+    private ResourcePack resolvePack(Player player, ResourcePackInfo packInfo, String serverName) {
+        final UUID id = packInfo == null ? null : packInfo.getId();
+
+        final Optional<ForcePackPlayer> forcePackPlayer = plugin.getPackHandler().getForcePackPlayer(player);
+        if (forcePackPlayer.isPresent()) {
+            final Set<ResourcePack> waitingPacks = forcePackPlayer.get().getWaitingPacks();
+            if (id != null) {
+                final Optional<ResourcePack> waitingPack = waitingPacks.stream().filter(pack -> pack.getUUID().equals(id)).findFirst();
+                if (waitingPack.isPresent()) return waitingPack.get();
+            } else if (!waitingPacks.isEmpty()) {
+                return waitingPacks.iterator().next();
+            }
+        }
+
+        if (id != null) {
+            final ResourcePack byId = plugin.getResourcePackById(id).orElse(null);
+            if (byId != null && (byId.getServer().equals(serverName) || byId.getServer().contains(ForcePackVelocity.GLOBAL_SERVER_NAME))) {
+                return byId;
+            }
+        }
+
+        final Set<ResourcePack> packsByServer = plugin.getPacksByServerAndVersion(serverName, player.getProtocolVersion()).orElse(null);
+        if (packsByServer == null) return null;
+
+        if (packInfo == null || packInfo.getId() == null) {
+            return packsByServer.stream().findFirst().orElse(null);
+        }
+
+        return packsByServer.stream()
+                .filter(pack -> pack.getUUID().equals(packInfo.getId()))
+                .findFirst().orElse(null);
     }
 
     private boolean tryValidateHacks(Player player, PlayerResourcePackStatusEvent.Status status, VelocityConfig root) {

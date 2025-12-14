@@ -104,6 +104,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
     private PackHandler packHandler;
     private final Set<ResourcePack> globalResourcePacks = new HashSet<>();
     private final Set<ResourcePack> resourcePacks = new HashSet<>();
+    private final Map<UUID, VelocityResourcePack> resourcePackLookup = new HashMap<>();
 
     @Subscribe
     public void onProxyInitialization(ProxyInitializeEvent event) {
@@ -181,6 +182,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
         // Clear for reloads
         resourcePacks.clear();
         globalResourcePacks.clear();
+        resourcePackLookup.clear();
 
         getWebServer().ifPresent(ForcePackWebServer::clearHostedPacks);
 
@@ -248,6 +250,9 @@ public class ForcePackVelocity implements ForcePackPlatform {
             hashes = List.of(resourcePack.getString("hash", ""));
         }
 
+        final List<String> fallbackUrls = getFallbackUrls(resourcePack);
+        final List<String> fallbackHashes = getFallbackHashes(resourcePack);
+
         final boolean generateHash = resourcePack.getBoolean("generate-hash", false);
         if (!generateHash && urls.size() != hashes.size()) {
             getLogger().error("There are not the same amount of URLs and hashes! Please provide a hash for every resource pack URL! ({}, {})", id, name);
@@ -257,69 +262,15 @@ public class ForcePackVelocity implements ForcePackPlatform {
         for (int i = 0; i < urls.size(); i++) {
             final String url = urls.get(i);
             final String hash = i >= hashes.size() ? null : hashes.get(i);
-            this.handleRegister(rootServerConfig, resourcePack, name, id, typeName, url, hash, groups, verifyPacks, player);
+            final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+            final String fallbackHash = getIndexedValue(fallbackHashes, i);
+            this.handleRegister(rootServerConfig, resourcePack, name, id, typeName, url, hash, fallbackUrl, fallbackHash, groups, verifyPacks, player);
         }
     }
 
-    private void handleRegister(VelocityConfig rootServerConfig, VelocityConfig resourcePack, String name, String id, String typeName, String url, @Nullable String hash, boolean groups, boolean verifyPacks, @Nullable Player player) {
-        final ConsoleCommandSource consoleSender = this.getServer().getConsoleCommandSource();
-        if (url.isEmpty()) {
-            logger.error("No URL found for {}. Did you set up the config correctly?", name);
-        }
-
-        AtomicInteger sizeInMB = new AtomicInteger();
-
-        url = this.checkLocalHostUrl(url);
-        this.checkValidEnding(url);
-        this.checkForRehost(url, name);
-
-        ResourcePackURLData data = this.tryGenerateHash(resourcePack, url, hash, sizeInMB);
-        if (data != null) hash = data.getUrlHash();
-
-        if (getConfig().getBoolean("enable-mc-164316-fix", false)) {
-            url = url + "#" + hash;
-        }
-
-        if (verifyPacks) {
-            try {
-                Consumer<Integer> consumer = (size) -> {
-                    getLogger().info("Performing version size check for {} ({})...", name, id);
-                    for (ClientVersion clientVersion : ClientVersion.values()) {
-                        String sizeStr = clientVersion.getDisplay() + " (" + clientVersion.getMaxSizeMB() + " MB): ";
-                        if (clientVersion.getMaxSizeMB() < size) {
-                            logger.info("{}Unsupported.", sizeStr);
-                        } else {
-                            logger.info("{}Supported.", sizeStr);
-                        }
-                    }
-
-                    sizeInMB.set(size);
-                };
-
-                if (data == null) {
-                    data = HashingUtil.performPackCheck(url, hash);
-                }
-
-                consumer.accept(data.getSize());
-
-                if (hash == null || !hash.equalsIgnoreCase(data.getUrlHash())) {
-                    this.getLogger().error("-----------------------------------------------");
-                    this.getLogger().error("Your hash does not match the URL file provided!");
-                    this.getLogger().error("Target {}: {} ({})", typeName, name, id);
-                    this.getLogger().error("The URL hash returned: {}", data.getUrlHash());
-                    this.getLogger().error("Your config hash returned: {}", data.getConfigHash());
-                    this.getLogger().error("Please provide a correct SHA-1 hash!");
-                    this.getLogger().error("-----------------------------------------------");
-                    return;
-                } else {
-                    Component hashMsg = Component.text("Hash verification complete for " + typeName + " " + name + " (" + id + ").").color(NamedTextColor.GREEN);
-                    consoleSender.sendMessage(hashMsg);
-                    if (player != null) player.sendMessage(hashMsg);
-                }
-            } catch (Exception e) {
-                this.getLogger().error("Please provide a correct SHA-1 hash/url!", e);
-            }
-        }
+    private void handleRegister(VelocityConfig rootServerConfig, VelocityConfig resourcePack, String name, String id, String typeName, String url, @Nullable String hash, @Nullable String fallbackUrl, @Nullable String fallbackHash, boolean groups, boolean verifyPacks, @Nullable Player player) {
+        final PackData packData = createPackData(resourcePack, url, hash, name, typeName, name, id, verifyPacks, player, true);
+        if (packData == null) return;
 
         ResourcePackVersion version = null;
         try {
@@ -335,13 +286,24 @@ public class ForcePackVelocity implements ForcePackPlatform {
                             serverInfoName.equals(serverName) :
                             serverInfoName.contains(serverName);
                     if (!matches) continue;
-                    final VelocityResourcePack pack = new VelocityResourcePack(this, serverInfoName, url, hash, sizeInMB.get(), name, version);
-                    resourcePacks.add(pack);
+                    final VelocityResourcePack pack = new VelocityResourcePack(this, serverInfoName, packData.url, packData.hash, packData.size, name, version);
+                    final VelocityResourcePack fallbackPack = buildFallbackPack(resourcePack, name + "-fallback", typeName, name, id, fallbackUrl, fallbackHash, verifyPacks, player, serverInfoName, name, version, packData.hash);
+                    if (fallbackPack != null) {
+                        pack.setFallbackPack(fallbackPack);
+                        trackPack(fallbackPack, false, false);
+                    }
+                    trackPack(pack, true, false);
                     log("Added resource pack for server %s (%s)", serverInfoName, pack.getUUID().toString());
                 }
             }
         } else {
-            resourcePacks.add(new VelocityResourcePack(this, name, url, hash, sizeInMB.get(), null, version));
+            final VelocityResourcePack pack = new VelocityResourcePack(this, name, packData.url, packData.hash, packData.size, null, version);
+            final VelocityResourcePack fallbackPack = buildFallbackPack(resourcePack, name + "-fallback", typeName, name, id, fallbackUrl, fallbackHash, verifyPacks, player, name, null, version, packData.hash);
+            if (fallbackPack != null) {
+                pack.setFallbackPack(fallbackPack);
+                trackPack(fallbackPack, false, false);
+            }
+            trackPack(pack, true, false);
         }
     }
 
@@ -361,7 +323,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
             if (data != null) hash = data.getUrlHash();
 
             final VelocityResourcePack resourcePack = new VelocityResourcePack(this, EMPTY_SERVER_NAME, url, hash, 0, null, null);
-            resourcePacks.add(resourcePack);
+            trackPack(resourcePack, true, false);
         }
     }
 
@@ -372,6 +334,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
         final boolean enableGlobal = globalPack.getBoolean("enable");
         if (!enableGlobal) return;
 
+        final boolean verifyPacks = getConfig().getBoolean("verify-resource-packs");
         final Map<ResourcePackVersion, VelocityConfig> configs = new HashMap<>();
 
         final VelocityConfig versionConfig = globalPack.getConfig("version");
@@ -405,6 +368,8 @@ public class ForcePackVelocity implements ForcePackPlatform {
                 hashes = List.of(config.getString("hash", ""));
             }
 
+            final List<String> fallbackUrls = getFallbackUrls(config);
+            final List<String> fallbackHashes = getFallbackHashes(config);
             final boolean generateHash = config.getBoolean("generate-hash", false);
             if (!generateHash && urls.size() != hashes.size()) {
                 getLogger().error("[global-pack] There are not the same amount of URLs and hashes! Please provide a hash for every resource pack URL! ({})", id);
@@ -414,26 +379,26 @@ public class ForcePackVelocity implements ForcePackPlatform {
             for (int i = 0; i < urls.size(); i++) {
                 final String url = urls.get(i);
                 final String hash = i >= hashes.size() ? null : hashes.get(i);
-                this.registerGlobalResourcePack(config, id, url, hash);
+                final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                final String fallbackHash = getIndexedValue(fallbackHashes, i);
+                this.registerGlobalResourcePack(config, id, url, hash, fallbackUrl, fallbackHash, verifyPacks);
             }
         });
     }
 
-    private void registerGlobalResourcePack(VelocityConfig globalPack, @Nullable ResourcePackVersion version, String url, String hash) {
-        url = this.checkLocalHostUrl(url);
-        this.checkValidEnding(url);
-        this.checkForRehost(url, "global-pack");
+    private void registerGlobalResourcePack(VelocityConfig globalPack, @Nullable ResourcePackVersion version, String url, String hash, @Nullable String fallbackUrl, @Nullable String fallbackHash, boolean verifyPacks) {
+        final String versionId = version == null ? "default" : (version.min() + "-" + version.max());
+        final PackData packData = createPackData(globalPack, url, hash, "global-pack", "global-pack", GLOBAL_SERVER_NAME, versionId, verifyPacks, null, true);
+        if (packData == null) return;
 
-        ResourcePackURLData data = this.tryGenerateHash(globalPack, url, hash, new AtomicInteger(0));
-        if (data != null) hash = data.getUrlHash();
-
-        if (getConfig().getBoolean("enable-mc-164316-fix", false)) {
-            url = url + "#" + hash;
+        final String serverName = GLOBAL_SERVER_NAME + "-" + packData.url;
+        final VelocityResourcePack resourcePack = new VelocityResourcePack(this, serverName, packData.url, packData.hash, packData.size, null, version);
+        final VelocityResourcePack fallbackPack = buildFallbackPack(globalPack, "global-pack-fallback", "global-pack", GLOBAL_SERVER_NAME, versionId, fallbackUrl, fallbackHash, verifyPacks, null, serverName, null, version, packData.hash);
+        if (fallbackPack != null) {
+            resourcePack.setFallbackPack(fallbackPack);
+            trackPack(fallbackPack, false, false);
         }
-
-        final VelocityResourcePack resourcePack = new VelocityResourcePack(this, GLOBAL_SERVER_NAME + "-" + url, url, hash, 0, null, version);
-        resourcePacks.add(resourcePack);
-        globalResourcePacks.add(resourcePack);
+        trackPack(resourcePack, true, true);
     }
 
     private String checkLocalHostUrl(String url) {
@@ -489,6 +454,144 @@ public class ForcePackVelocity implements ForcePackPlatform {
         return null;
     }
 
+    private List<String> getFallbackUrls(VelocityConfig config) {
+        List<String> urls = config.getStringList("fallback_urls");
+        if (urls.isEmpty()) {
+            final String fallbackUrl = config.getString("fallback_url");
+            if (fallbackUrl != null && !fallbackUrl.isEmpty()) {
+                urls = List.of(fallbackUrl);
+            }
+        }
+        return urls;
+    }
+
+    private List<String> getFallbackHashes(VelocityConfig config) {
+        List<String> hashes = config.getStringList("fallback_hashes");
+        if (hashes.isEmpty()) {
+            final String fallbackHash = config.getString("fallback_hash");
+            if (fallbackHash != null && !fallbackHash.isEmpty()) {
+                hashes = List.of(fallbackHash);
+            }
+        }
+        return hashes;
+    }
+
+    @Nullable
+    private String getIndexedValue(List<String> values, int index) {
+        if (values.isEmpty()) return null;
+        if (index < values.size()) return values.get(index);
+        if (values.size() == 1) return values.get(0);
+        return null;
+    }
+
+    private void trackPack(VelocityResourcePack pack, boolean includeInSearch, boolean global) {
+        if (includeInSearch) {
+            resourcePacks.add(pack);
+        }
+        if (global) {
+            globalResourcePacks.add(pack);
+        }
+        resourcePackLookup.put(pack.getUUID(), pack);
+    }
+
+    private static class PackData {
+        private final String url;
+        private final String hash;
+        private final int size;
+
+        private PackData(String url, String hash, int size) {
+            this.url = url;
+            this.hash = hash;
+            this.size = size;
+        }
+    }
+
+    private @Nullable PackData createPackData(VelocityConfig resourcePack, String url, @Nullable String hash, String sectionName, String typeName, String name, String id, boolean verifyPacks, @Nullable Player player, boolean notifyOnSuccess) {
+        final ConsoleCommandSource consoleSender = this.getServer().getConsoleCommandSource();
+        if (url.isEmpty()) {
+            logger.error("No URL found for {}. Did you set up the config correctly?", name);
+        }
+
+        AtomicInteger sizeInMB = new AtomicInteger();
+
+        url = this.checkLocalHostUrl(url);
+        this.checkValidEnding(url);
+        this.checkForRehost(url, sectionName);
+
+        ResourcePackURLData data = this.tryGenerateHash(resourcePack, url, hash, sizeInMB);
+        if (data != null) hash = data.getUrlHash();
+
+        if (getConfig().getBoolean("enable-mc-164316-fix", false)) {
+            url = url + "#" + hash;
+        }
+
+        if (verifyPacks) {
+            try {
+                Consumer<Integer> consumer = (size) -> {
+                    getLogger().info("Performing version size check for {} ({})...", name, id);
+                    for (ClientVersion clientVersion : ClientVersion.values()) {
+                        String sizeStr = clientVersion.getDisplay() + " (" + clientVersion.getMaxSizeMB() + " MB): ";
+                        if (clientVersion.getMaxSizeMB() < size) {
+                            logger.info("{}Unsupported.", sizeStr);
+                        } else {
+                            logger.info("{}Supported.", sizeStr);
+                        }
+                    }
+
+                    sizeInMB.set(size);
+                };
+
+                if (data == null) {
+                    data = HashingUtil.performPackCheck(url, hash);
+                }
+
+                consumer.accept(data.getSize());
+
+                if (hash == null || !hash.equalsIgnoreCase(data.getUrlHash())) {
+                    this.getLogger().error("-----------------------------------------------");
+                    this.getLogger().error("Your hash does not match the URL file provided!");
+                    this.getLogger().error("Target {}: {} ({})", typeName, name, id);
+                    this.getLogger().error("The URL hash returned: {}", data.getUrlHash());
+                    this.getLogger().error("Your config hash returned: {}", data.getConfigHash());
+                    this.getLogger().error("Please provide a correct SHA-1 hash!");
+                    this.getLogger().error("-----------------------------------------------");
+                    return null;
+                } else if (notifyOnSuccess) {
+                    Component hashMsg = Component.text("Hash verification complete for " + typeName + " " + name + " (" + id + ").").color(NamedTextColor.GREEN);
+                    consoleSender.sendMessage(hashMsg);
+                    if (player != null) player.sendMessage(hashMsg);
+                }
+            } catch (Exception e) {
+                this.getLogger().error("Please provide a correct SHA-1 hash/url!", e);
+            }
+        }
+
+        return new PackData(url, hash, sizeInMB.get());
+    }
+
+    private @Nullable VelocityResourcePack buildFallbackPack(VelocityConfig resourcePackConfig, String sectionName, String typeName, String name, String id, @Nullable String fallbackUrl, @Nullable String fallbackHash, boolean verifyPacks, @Nullable Player player, String serverName, @Nullable String group, @Nullable ResourcePackVersion version, @Nullable String mainHash) {
+        if (fallbackUrl == null || fallbackUrl.isEmpty()) return null;
+
+        String hashToUse = fallbackHash;
+        if (hashToUse != null && hashToUse.isEmpty()) {
+            hashToUse = null;
+        }
+        if (hashToUse == null) {
+            hashToUse = mainHash;
+        }
+        if (hashToUse == null) {
+            getLogger().warn("Fallback resource pack for {} has no hash configured; skipping fallback registration.", name);
+            return null;
+        }
+
+        final PackData fallbackData = createPackData(resourcePackConfig, fallbackUrl, hashToUse, sectionName, typeName, name, id, verifyPacks, player, false);
+        if (fallbackData == null) return null;
+
+        final VelocityResourcePack fallbackPack = new VelocityResourcePack(this, serverName, fallbackData.url, fallbackData.hash, fallbackData.size, group, version, true);
+        log("Registered fallback resource pack for %s (%s)", serverName, fallbackPack.getUUID());
+        return fallbackPack;
+    }
+
     public ProxyServer getServer() {
         return server;
     }
@@ -508,6 +611,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
     @Override
     public Set<ResourcePack> getResourcePacks() {
         return Collections.unmodifiableSet(resourcePacks);
+    }
+
+    public Optional<VelocityResourcePack> getResourcePackById(UUID uuid) {
+        return Optional.ofNullable(resourcePackLookup.get(uuid));
     }
 
     @Override
