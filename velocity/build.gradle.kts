@@ -1,13 +1,24 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-    id("buildlogic.java-platform-conventions")
+    id("buildlogic.java-platform-conventions")    
+    kotlin("jvm") version "2.3.0"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_11)
+    }
 }
 
 repositories {
     maven("https://s01.oss.sonatype.org/content/repositories/snapshots/")
     maven("https://repo.papermc.io/repository/maven-public/")
+    mavenCentral()
 }
 
 dependencies {
+    implementation(kotlin("stdlib"))
     implementation(project(":api"))
     implementation(project(":webserver", "shadow"))
 
@@ -17,18 +28,28 @@ dependencies {
 
     implementation("org.bstats:bstats-velocity:3.0.2")
 
-    implementation("org.incendo:cloud-velocity:2.0.0-beta.13") {
-        exclude("org.checkerframework")
-    }
+    implementation("org.incendo:cloud-velocity:2.0.0-beta.13") { exclude("org.checkerframework") }
+
+    implementation("io.ktor:ktor-client-okhttp:3.4.0")
+
+    implementation(platform("io.github.jan-tennert.supabase:bom:3.4.1"))
+    implementation("io.github.jan-tennert.supabase:supabase-kt")
+    implementation("io.github.jan-tennert.supabase:postgrest-kt")
+    implementation("io.github.jan-tennert.supabase:auth-kt")
+    implementation("io.github.jan-tennert.supabase:realtime-kt")
 }
 
 tasks.shadowJar {
-    minimize {
-        exclude(project(":webserver"))
-    }
+    minimize { exclude(project(":webserver")) }
     mergeServiceFiles()
     relocate("io.leangen.geantyref", "forcepack.libs.geantyref")
     relocate("org.bstats", "com.convallyria.forcepack.velocity.libs.bstats")
     relocate("org.glassfish.jaxb", "com.convallyria.forcepack.libs.jaxb")
     relocate("org.objectweb.asm", "com.convallyria.forcepack.libs.asm")
+    
+    // relocate supabase dependencies
+    relocate("io.github.jan-tennert.supabase", "com.convallyria.forcepack.libs.supabase")
+    
+    // relocate ktor dependencies
+    relocate("io.ktor", "com.convallyria.forcepack.libs.ktor")
 }
