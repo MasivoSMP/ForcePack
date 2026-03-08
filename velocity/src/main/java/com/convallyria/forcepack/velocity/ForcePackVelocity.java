@@ -43,6 +43,8 @@ import org.slf4j.Logger;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -260,6 +262,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
     private void registerResourcePack(VelocityConfig rootServerConfig, VelocityConfig resourcePack, String id, String name, String typeName, boolean groups, boolean verifyPacks, @Nullable Player player) {
         final List<String> fallbackUrls = getFallbackUrls(resourcePack);
         final List<String> fallbackHashes = getFallbackHashes(resourcePack);
+        final String fallbackHost = getFallbackHost();
         final List<String> rpids = getResourcePackSlugs(resourcePack);
 
         if (!rpids.isEmpty()) {
@@ -272,11 +275,18 @@ public class ForcePackVelocity implements ForcePackPlatform {
                 final dev.vegui.ResolvedResourcePack resolved = supabaseConnection.getResourcePacksManager().getResourcePackBySlug(slugBranch.slug, slugBranch.branch);
                 if (resolved == null) {
                     final String branchName = slugBranch.branch == null ? supabaseConnection.getResourcePacksManager().getDefaultBranch() : slugBranch.branch;
-                    failOrLogStrict("Unable to find resource pack slug '" + slugBranch.slug + "@" + branchName + "' in Supabase for " + typeName + " '" + name + "'.");
+                    if (supabaseConnection.getResourcePacksManager().hasPackSlug(slugBranch.slug)) {
+                        getLogger().warn("Resource pack slug '{}@{}' exists but has no source deployment yet. Skipping for {} '{}'.", slugBranch.slug, branchName, typeName, name);
+                    } else {
+                        failOrLogStrict("Unable to find resource pack slug '" + slugBranch.slug + "@" + branchName + "' in Supabase for " + typeName + " '" + name + "'.");
+                    }
                     continue;
                 }
 
-                final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                if (fallbackUrl == null || fallbackUrl.isEmpty()) {
+                    fallbackUrl = buildFallbackUrlFromHost(resolved.getDeployment().getFile_url(), fallbackHost);
+                }
                 final String fallbackHash = getIndexedValue(fallbackHashes, i);
                 this.handleRegister(
                         rootServerConfig,
@@ -315,7 +325,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
         for (int i = 0; i < urls.size(); i++) {
             final String url = urls.get(i);
             final String hash = i >= hashes.size() ? null : hashes.get(i);
-            final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+            String fallbackUrl = getIndexedValue(fallbackUrls, i);
+            if (fallbackUrl == null || fallbackUrl.isEmpty()) {
+                fallbackUrl = buildFallbackUrlFromHost(url, fallbackHost);
+            }
             final String fallbackHash = getIndexedValue(fallbackHashes, i);
             this.handleRegister(rootServerConfig, resourcePack, name, id, typeName, url, hash, fallbackUrl, fallbackHash, groups, verifyPacks, player);
         }
@@ -423,6 +436,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
 
             final List<String> fallbackUrls = getFallbackUrls(config);
             final List<String> fallbackHashes = getFallbackHashes(config);
+            final String fallbackHost = getFallbackHost();
             final boolean generateHash = config.getBoolean("generate-hash", false);
             if (!generateHash && urls.size() != hashes.size()) {
                 getLogger().error("[global-pack] There are not the same amount of URLs and hashes! Please provide a hash for every resource pack URL! ({})", id);
@@ -432,7 +446,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
             for (int i = 0; i < urls.size(); i++) {
                 final String url = urls.get(i);
                 final String hash = i >= hashes.size() ? null : hashes.get(i);
-                final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                if (fallbackUrl == null || fallbackUrl.isEmpty()) {
+                    fallbackUrl = buildFallbackUrlFromHost(url, fallbackHost);
+                }
                 final String fallbackHash = getIndexedValue(fallbackHashes, i);
                 this.registerGlobalResourcePack(config, id, url, hash, fallbackUrl, fallbackHash, verifyPacks);
             }
@@ -527,6 +544,44 @@ public class ForcePackVelocity implements ForcePackPlatform {
             }
         }
         return hashes;
+    }
+
+    private @Nullable String getFallbackHost() {
+        final String global = getConfig().getString("supabase.fallback-host");
+        if (global != null && !global.isEmpty()) {
+            return global;
+        }
+
+        return null;
+    }
+
+    private @Nullable String buildFallbackUrlFromHost(String originalUrl, @Nullable String fallbackHost) {
+        if (fallbackHost == null || fallbackHost.isEmpty()) return null;
+
+        try {
+            final URI original = new URI(originalUrl);
+            final URI hostUri = new URI(fallbackHost);
+            final String scheme = hostUri.getScheme();
+            final String host = hostUri.getHost();
+            final int port = hostUri.getPort();
+            if (scheme == null || host == null) {
+                getLogger().error("Invalid fallback host '{}'. Expected format like https://cdn.example.com", fallbackHost);
+                return null;
+            }
+
+            return new URI(
+                    scheme,
+                    hostUri.getUserInfo(),
+                    host,
+                    port,
+                    original.getPath(),
+                    original.getQuery(),
+                    original.getFragment()
+            ).toString();
+        } catch (URISyntaxException e) {
+            getLogger().error("Failed to build fallback URL from host '{}': {}", fallbackHost, e.getMessage());
+            return null;
+        }
     }
 
     private List<String> getResourcePackSlugs(VelocityConfig config) {

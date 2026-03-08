@@ -52,6 +52,10 @@ class ResourcePacksManager(
         return resolved
     }
 
+    fun hasPackSlug(slug: String): Boolean {
+        return this.resourcePacksBySlug.containsKey(slug)
+    }
+
     fun hasPack(packId: String): Boolean {
         return this.resourcePacksById.containsKey(packId)
     }

@@ -218,7 +218,12 @@ debug = false
     network = "network-name"
     # Branch used when a resource pack slug does not include @branch.
     default-branch = "master"
-    # If true, startup/reload will fail when an rpid/slug@branch cannot be resolved.
+    # Optional global fallback host. If set and no fallback_url is provided, ForcePack will
+    # build fallback URLs by replacing the host of the main URL (path/query stay the same).
+    # Example: https://cdn-backup.example.com
+    fallback-host = ""
+    # If true, startup/reload will fail when an rpid/slug@branch is invalid (slug does not exist).
+    # If the slug exists but has no deployment yet, ForcePack will only warn and skip it.
     strict-rpids = false
 
     [supabase.realtime]
