@@ -417,13 +417,38 @@ public class ForcePackVelocity implements ForcePackPlatform {
         }
 
         // Register the default only if it has data associated with it
-        if (globalPack.getString("url") != null || !globalPack.getStringList("urls").isEmpty()) {
+        if (globalPack.getString("url") != null || !globalPack.getStringList("urls").isEmpty() || !getResourcePackSlugs(globalPack).isEmpty()) {
             // Add the default fallback
             configs.put(null, globalPack);
             log("Registered default global pack");
         }
 
         configs.forEach((id, config) -> {
+            final List<String> rpids = getResourcePackSlugs(config);
+            if (!rpids.isEmpty()) {
+                for (String rawSlug : rpids) {
+                    final SlugBranch slugBranch = parseSlugAndBranch(rawSlug);
+                    if (slugBranch.slug.isEmpty()) {
+                        failOrLogStrict("Found empty resource pack slug in global-pack.");
+                        continue;
+                    }
+
+                    final dev.vegui.ResolvedResourcePack resolved = supabaseConnection.getResourcePacksManager().getResourcePackBySlug(slugBranch.slug, slugBranch.branch);
+                    if (resolved == null) {
+                        final String branchName = slugBranch.branch == null ? supabaseConnection.getResourcePacksManager().getDefaultBranch() : slugBranch.branch;
+                        if (supabaseConnection.getResourcePacksManager().hasPackSlug(slugBranch.slug)) {
+                            getLogger().warn("Global resource pack slug '{}@{}' exists but has no source deployment yet. Skipping.", slugBranch.slug, branchName);
+                        } else {
+                            failOrLogStrict("Unable to find global resource pack slug '" + slugBranch.slug + "@" + branchName + "' in Supabase.");
+                        }
+                        continue;
+                    }
+
+                    this.registerGlobalResourcePack(config, id, resolved.getDeployment().getFile_url(), resolved.getDeployment().getFile_hash(), null, null, verifyPacks);
+                }
+                return;
+            }
+
             List<String> urls = config.getStringList("urls");
             if (urls.isEmpty()) {
                 urls = List.of(config.getString("url", ""));
