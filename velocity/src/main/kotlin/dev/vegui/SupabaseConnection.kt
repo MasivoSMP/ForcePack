@@ -5,9 +5,6 @@ import dev.vegui.SupabaseFactory.create
 import dev.vegui.api.ResourcePackAPI
 import dev.vegui.api.ResourcePackDeploymentsAPI
 import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.postgrest.from
-import io.github.jan.supabase.postgrest.query.Columns
-import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.runBlocking
 
 class SupabaseConnection(val plugin: ForcePackVelocity) {
@@ -29,8 +26,8 @@ class SupabaseConnection(val plugin: ForcePackVelocity) {
     }
 
     private fun loadConfig() {
-        this.url = this.plugin.config.getConfig("supabase.url")?.toString();
-        this.key = this.plugin.config.getConfig("supabase.key")?.toString();
+        this.url = this.plugin.config.getString("supabase.url")
+        this.key = this.plugin.config.getString("supabase.service-key")
     }
 
     private fun createClient() {

@@ -219,5 +219,6 @@ debug = false
 [supabase]
     url = "https://your-project.supabase.co"
     service-key = "your-service-key"
-
-    server = "server-name"
+    # network is used to scope resource packs by ResourcePack.network.
+    # ResourcePack.network = null means global and applies to all networks.
+    network = "network-name"

@@ -6,13 +6,15 @@ class ResourcePacksManager(
 
     private val resourcePacks: MutableList<ResourcePack> = ArrayList()
     private val applicableResourcePacks: MutableList<ResourcePackDeploy> = ArrayList()
-    private var server: String? = null
+    private var network: String? = null
 
     suspend fun init() {
 
-        this.server = this.conn.plugin.config.getConfig("supabase.server").toString();
+        // Prefer supabase.network; fallback to legacy supabase.server for compatibility.
+        this.network = this.conn.plugin.config.getString("supabase.network")
+            ?: this.conn.plugin.config.getString("supabase.server")
 
-        this.resourcePacks.addAll(this.conn.resourcePackAPI.getApplicableResourcePacks(this.server));
+        this.resourcePacks.addAll(this.conn.resourcePackAPI.getApplicableResourcePacks(this.network));
 
         for (resourcePack in this.resourcePacks) {
             val latestDeployment = this.conn.resourcePackDeploymentsAPI.getLatestRPDeployment(resourcePack.id)
@@ -21,7 +23,7 @@ class ResourcePacksManager(
             }
         }
 
-        this.conn.plugin.logger.info("Loaded ${this.resourcePacks.size} resource packs, ${this.applicableResourcePacks.size} are applicable to this server (${this.server})")
+        this.conn.plugin.logger.info("Loaded ${this.resourcePacks.size} resource packs, ${this.applicableResourcePacks.size} are applicable to this network (${this.network})")
 
     }
 

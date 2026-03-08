@@ -27,7 +27,7 @@ class ResourcePackAPI(
 
     }
 
-    suspend fun getApplicableResourcePacks(server: String?): List<ResourcePack> {
+    suspend fun getApplicableResourcePacks(network: String?): List<ResourcePack> {
         if(this.conn.client == null) {
             throw Exception("Supabase client is not initialized")
         }
@@ -39,8 +39,8 @@ class ResourcePackAPI(
             ) {
                 filter {
                     or {
-                        ResourcePack::server eq server
-                        ResourcePack::server eq null
+                        ResourcePack::network eq network
+                        ResourcePack::network eq null
                     }
                 }
             }
@@ -50,10 +50,10 @@ class ResourcePackAPI(
 
     }
 
-    fun getApplicableResourcePacksSync(server: String?): List<ResourcePack> {
+    fun getApplicableResourcePacksSync(network: String?): List<ResourcePack> {
         return runBlocking {
             runCatching {
-                getApplicableResourcePacks(server)
+                getApplicableResourcePacks(network)
             }.getOrElse {
                 it.printStackTrace()
                 emptyList()
