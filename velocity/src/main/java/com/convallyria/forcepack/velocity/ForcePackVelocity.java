@@ -33,7 +33,7 @@ import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
-import dev.vegui.supabase.SupabaseConnection;
+import dev.vegui.SupabaseConnection;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -138,9 +138,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
         metricsFactory.make(this, 13678);
 
         this.supabaseConnection = new SupabaseConnection(
-                getConfig().getString("supabase.url"),
-                getConfig().getString("supabase.key")
+                this
         );
+
+        this.supabaseConnection.initSync();
     }
 
     @Subscribe

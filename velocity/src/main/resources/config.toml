@@ -219,3 +219,5 @@ debug = false
 [supabase]
     url = "https://your-project.supabase.co"
     service-key = "your-service-key"
+
+    server = "server-name"

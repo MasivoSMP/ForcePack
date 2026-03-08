@@ -1,8 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("buildlogic.java-platform-conventions")    
+    id("buildlogic.java-platform-conventions")
     kotlin("jvm") version "2.3.0"
+    kotlin("plugin.serialization") version "2.3.0"
 }
 
 kotlin {
@@ -40,16 +41,19 @@ dependencies {
 }
 
 tasks.shadowJar {
-    minimize { exclude(project(":webserver")) }
+    minimize {
+        exclude(project(":webserver"))
+        exclude(dependency("io.ktor:.*"))
+        exclude(dependency("com.squareup.okhttp3:.*"))
+        exclude(dependency("io.github.jan-tennert.supabase:.*"))
+    }
     mergeServiceFiles()
     relocate("io.leangen.geantyref", "forcepack.libs.geantyref")
     relocate("org.bstats", "com.convallyria.forcepack.velocity.libs.bstats")
     relocate("org.glassfish.jaxb", "com.convallyria.forcepack.libs.jaxb")
     relocate("org.objectweb.asm", "com.convallyria.forcepack.libs.asm")
-    
+
     // relocate supabase dependencies
-    relocate("io.github.jan-tennert.supabase", "com.convallyria.forcepack.libs.supabase")
-    
-    // relocate ktor dependencies
-    relocate("io.ktor", "com.convallyria.forcepack.libs.ktor")
+//    relocate("io.github.jan-tennert.supabase", "com.convallyria.forcepack.libs.supabase")
+
 }
