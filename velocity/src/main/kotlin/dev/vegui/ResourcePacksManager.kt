@@ -4,8 +4,9 @@ class ResourcePacksManager(
     val conn: SupabaseConnection
 ) {
 
-    private val resourcePacks: MutableList<ResourcePack> = ArrayList()
-    private val applicableResourcePacks: MutableList<ResourcePackDeploy> = ArrayList()
+    private val resourcePacksBySlug: MutableMap<String, ResourcePack> = HashMap()
+    private val resourcePacksById: MutableMap<String, ResourcePack> = HashMap()
+    private val branchCache: MutableMap<String, ResolvedResourcePack> = HashMap()
     private var network: String? = null
 
     suspend fun init() {
@@ -14,32 +15,50 @@ class ResourcePacksManager(
         this.network = this.conn.plugin.config.getString("supabase.network")
             ?: this.conn.plugin.config.getString("supabase.server")
 
-        this.resourcePacks.addAll(this.conn.resourcePackAPI.getApplicableResourcePacks(this.network));
-
-        for (resourcePack in this.resourcePacks) {
-            val latestDeployment = this.conn.resourcePackDeploymentsAPI.getLatestRPDeployment(resourcePack.id)
-            if (latestDeployment != null) {
-                this.applicableResourcePacks.add(latestDeployment)
+        val packs = this.conn.resourcePackAPI.getApplicableResourcePacks(this.network)
+        for (resourcePack in packs) {
+            val previous = this.resourcePacksBySlug.put(resourcePack.slug, resourcePack)
+            if (previous != null) {
+                conn.plugin.logger.warn("Duplicate resource pack slug '{}' detected for network '{}'. Keeping the latest fetched one.", resourcePack.slug, this.network)
             }
+            this.resourcePacksById[resourcePack.id.toString()] = resourcePack
         }
 
-        this.conn.plugin.logger.info("Loaded ${this.resourcePacks.size} resource packs, ${this.applicableResourcePacks.size} are applicable to this network (${this.network})")
+        this.conn.plugin.logger.info("Loaded ${this.resourcePacksBySlug.size} resource packs for network (${this.network})")
 
     }
 
     suspend fun reload() {
-        this.resourcePacks.clear()
-        this.applicableResourcePacks.clear()
+        this.resourcePacksBySlug.clear()
+        this.resourcePacksById.clear()
+        this.branchCache.clear()
         init()
     }
 
-    suspend fun getLatestDeploymentForPack(packId: String): ResourcePackDeploy? {
-        val pack = this.resourcePacks.firstOrNull { it.id.toString() == packId } ?: return null
-        return this.conn.resourcePackDeploymentsAPI.getLatestRPDeployment(pack.id)
+    fun getDefaultBranch(): String {
+        return this.conn.plugin.config.getString("supabase.default-branch", "master")
     }
 
-    fun getApplicableResourcePacks(): List<ResourcePackDeploy> {
-        return this.applicableResourcePacks
+    fun getResourcePackBySlug(slug: String, branch: String?): ResolvedResourcePack? {
+        val effectiveBranch = branch ?: getDefaultBranch()
+        val cacheKey = "$slug@$effectiveBranch"
+        val cached = this.branchCache[cacheKey]
+        if (cached != null) return cached
+
+        val pack = this.resourcePacksBySlug[slug] ?: return null
+        val deployment = this.conn.resourcePackDeploymentsAPI.getLatestDeploymentSync(pack.id, effectiveBranch) ?: return null
+        val resolved = ResolvedResourcePack(pack, deployment)
+        this.branchCache[cacheKey] = resolved
+        return resolved
+    }
+
+    fun hasPack(packId: String): Boolean {
+        return this.resourcePacksById.containsKey(packId)
+    }
+
+    fun getApplicableResourcePacks(): List<ResolvedResourcePack> {
+        return this.resourcePacksBySlug.values.toList()
+            .mapNotNull { getResourcePackBySlug(it.slug, getDefaultBranch()) }
     }
 
 }

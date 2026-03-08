@@ -132,16 +132,13 @@ public class ForcePackVelocity implements ForcePackPlatform {
             }
         }
 
+        this.supabaseConnection = new SupabaseConnection(this);
+        this.supabaseConnection.initSync();
+
         this.packHandler = new PackHandler(this);
         this.loadResourcePacks(null);
         this.registerListeners();
         metricsFactory.make(this, 13678);
-
-        this.supabaseConnection = new SupabaseConnection(
-                this
-        );
-
-        this.supabaseConnection.initSync();
     }
 
     @Subscribe
@@ -166,6 +163,15 @@ public class ForcePackVelocity implements ForcePackPlatform {
     public void reloadConfig() {
         this.createConfig();
         this.config = new VelocityConfig(this);
+    }
+
+    public void reloadSupabase() {
+        if (this.supabaseConnection == null) {
+            this.supabaseConnection = new SupabaseConnection(this);
+            this.supabaseConnection.initSync();
+            return;
+        }
+        this.supabaseConnection.reloadSync();
     }
 
     private void registerListeners() {
@@ -203,7 +209,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
             addResourcePacks(player, "groups");
         }
 
-        addResourcePacks(player, "servers");
+        final VelocityConfig servers = getConfig().getConfig("servers");
+        if (servers != null) {
+            addResourcePacks(player, "servers");
+        }
 
         if (!verifyPacks) {
             logger.info("Loaded {} resource packs without verification.", resourcePacks.size());
@@ -221,6 +230,7 @@ public class ForcePackVelocity implements ForcePackPlatform {
         final boolean groups = rootName.equals("groups");
         final String typeName = groups ? "group" : "server";
         VelocityConfig root = groups ? getConfig().getConfig("groups") : getConfig().getConfig("servers");
+        if (root == null) return;
         for (String name : root.getKeys()) {
             log("Checking %s - %s", typeName, name);
             final VelocityConfig serverConfig = root.getConfig(name);
@@ -248,18 +258,53 @@ public class ForcePackVelocity implements ForcePackPlatform {
     }
 
     private void registerResourcePack(VelocityConfig rootServerConfig, VelocityConfig resourcePack, String id, String name, String typeName, boolean groups, boolean verifyPacks, @Nullable Player player) {
+        final List<String> fallbackUrls = getFallbackUrls(resourcePack);
+        final List<String> fallbackHashes = getFallbackHashes(resourcePack);
+        final List<String> rpids = getResourcePackSlugs(resourcePack);
+
+        if (!rpids.isEmpty()) {
+            for (int i = 0; i < rpids.size(); i++) {
+                final SlugBranch slugBranch = parseSlugAndBranch(rpids.get(i));
+                if (slugBranch.slug.isEmpty()) {
+                    failOrLogStrict("Found empty resource pack slug in " + typeName + " '" + name + "'.");
+                    continue;
+                }
+                final dev.vegui.ResolvedResourcePack resolved = supabaseConnection.getResourcePacksManager().getResourcePackBySlug(slugBranch.slug, slugBranch.branch);
+                if (resolved == null) {
+                    final String branchName = slugBranch.branch == null ? supabaseConnection.getResourcePacksManager().getDefaultBranch() : slugBranch.branch;
+                    failOrLogStrict("Unable to find resource pack slug '" + slugBranch.slug + "@" + branchName + "' in Supabase for " + typeName + " '" + name + "'.");
+                    continue;
+                }
+
+                final String fallbackUrl = getIndexedValue(fallbackUrls, i);
+                final String fallbackHash = getIndexedValue(fallbackHashes, i);
+                this.handleRegister(
+                        rootServerConfig,
+                        resourcePack,
+                        name + "#" + slugBranch.slug,
+                        id,
+                        typeName,
+                        resolved.getDeployment().getFile_url(),
+                        resolved.getDeployment().getFile_hash(),
+                        fallbackUrl,
+                        fallbackHash,
+                        groups,
+                        verifyPacks,
+                        player
+                );
+            }
+            return;
+        }
+
         List<String> urls = resourcePack.getStringList("urls");
         if (urls.isEmpty()) {
-           urls = List.of(resourcePack.getString("url", ""));
+            urls = List.of(resourcePack.getString("url", ""));
         }
 
         List<String> hashes = resourcePack.getStringList("hashes");
         if (hashes.isEmpty()) {
             hashes = List.of(resourcePack.getString("hash", ""));
         }
-
-        final List<String> fallbackUrls = getFallbackUrls(resourcePack);
-        final List<String> fallbackHashes = getFallbackHashes(resourcePack);
 
         final boolean generateHash = resourcePack.getBoolean("generate-hash", false);
         if (!generateHash && urls.size() != hashes.size()) {
@@ -484,6 +529,49 @@ public class ForcePackVelocity implements ForcePackPlatform {
         return hashes;
     }
 
+    private List<String> getResourcePackSlugs(VelocityConfig config) {
+        List<String> rpids = config.getStringList("rpids");
+        if (!rpids.isEmpty()) return rpids;
+
+        rpids = config.getStringList("slugs");
+        if (!rpids.isEmpty()) return rpids;
+
+        final String rpid = config.getString("rpid");
+        if (rpid != null && !rpid.isEmpty()) {
+            return List.of(rpid);
+        }
+
+        final String slug = config.getString("slug");
+        if (slug != null && !slug.isEmpty()) {
+            return List.of(slug);
+        }
+
+        return List.of();
+    }
+
+    private boolean isStrictSupabaseValidationEnabled() {
+        return getConfig().getBoolean("supabase.strict-rpids", false);
+    }
+
+    private void failOrLogStrict(String message) {
+        if (isStrictSupabaseValidationEnabled()) {
+            throw new IllegalStateException(message);
+        }
+        getLogger().error(message);
+    }
+
+    private SlugBranch parseSlugAndBranch(String value) {
+        final String trimmed = value == null ? "" : value.trim();
+        final int delimiter = trimmed.lastIndexOf('@');
+        if (delimiter <= 0 || delimiter >= trimmed.length() - 1) {
+            return new SlugBranch(trimmed, null);
+        }
+
+        final String slug = trimmed.substring(0, delimiter).trim();
+        final String branch = trimmed.substring(delimiter + 1).trim();
+        return new SlugBranch(slug, branch.isEmpty() ? null : branch);
+    }
+
     @Nullable
     private String getIndexedValue(List<String> values, int index) {
         if (values.isEmpty()) return null;
@@ -511,6 +599,16 @@ public class ForcePackVelocity implements ForcePackPlatform {
             this.url = url;
             this.hash = hash;
             this.size = size;
+        }
+    }
+
+    private static class SlugBranch {
+        private final String slug;
+        private final @Nullable String branch;
+
+        private SlugBranch(String slug, @Nullable String branch) {
+            this.slug = slug;
+            this.branch = branch;
         }
     }
 

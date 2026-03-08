@@ -90,20 +90,30 @@ public class ResourcePackListener {
             if (packByServer instanceof VelocityResourcePack) {
                 VelocityResourcePack vrp = (VelocityResourcePack) packByServer;
                 if (vrp.getGroup() != null) {
-                    root = plugin.getConfig().getConfig("groups").getConfig(vrp.getGroup());
+                    final VelocityConfig groupsRoot = plugin.getConfig().getConfig("groups");
+                    root = groupsRoot == null ? null : groupsRoot.getConfig(vrp.getGroup());
                 } else {
-                    root = plugin.getConfig().getConfig("servers").getConfig(serverName);
+                    final VelocityConfig serversRoot = plugin.getConfig().getConfig("servers");
+                    root = serversRoot == null ? null : serversRoot.getConfig(serverName);
                 }
             } else {
-                root = plugin.getConfig().getConfig("servers").getConfig(serverName);
+                final VelocityConfig serversRoot = plugin.getConfig().getConfig("servers");
+                root = serversRoot == null ? null : serversRoot.getConfig(serverName);
             }
+        }
+
+        if (root == null) {
+            plugin.log("No config root found for pack %s (%s), skipping actions.", packByServer.getUUID(), packByServer.getServer());
+            plugin.getPackHandler().processWaitingResourcePack(player, packByServer.getUUID());
+            return;
         }
 
         plugin.log(player.getUsername() + " sent status: " + event.getStatus());
 
         if (tryValidateHacks(player, status, root)) return;
 
-        final VelocityConfig actions = root.getConfig("actions").getConfig(status.name());
+        final VelocityConfig actionsRoot = root.getConfig("actions");
+        final VelocityConfig actions = actionsRoot == null ? null : actionsRoot.getConfig(status.name());
         if (actions != null) {
             for (String cmd : actions.getStringList("commands")) {
                 final CommandSource console = plugin.getServer().getConsoleCommandSource();
@@ -193,7 +203,8 @@ public class ResourcePackListener {
         if (hasFailed) {
             plugin.log("Kicking player " + player.getUsername() + " because they failed a check.");
             final VelocityConfig actionsRoot = root.getConfig("actions");
-            final VelocityConfig actions = actionsRoot.getConfig("FAILED_DOWNLOAD");
+            final VelocityConfig actions = actionsRoot == null ? null : actionsRoot.getConfig("FAILED_DOWNLOAD");
+            if (actions == null) return true;
             return disconnectAction(player, actions);
         }
 

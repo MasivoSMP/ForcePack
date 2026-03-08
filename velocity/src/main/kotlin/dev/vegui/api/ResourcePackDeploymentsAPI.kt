@@ -13,7 +13,8 @@ class ResourcePackDeploymentsAPI(
 ) {
 
     suspend fun getLatestRPDeployment(
-        id: UUID
+        id: UUID,
+        branch: String? = null
     ): ResourcePackDeploy? {
         if(this.conn.client == null) {
             throw Exception("Supabase client is not initialized")
@@ -27,6 +28,9 @@ class ResourcePackDeploymentsAPI(
                 filter {
                     ResourcePackDeploy::is_source eq true
                     ResourcePackDeploy::pack_id eq id
+                    if (branch != null) {
+                        ResourcePackDeploy::branch eq branch
+                    }
                 }
                 order(column = "created_at", Order.DESCENDING)
                 limit(1)
@@ -37,10 +41,11 @@ class ResourcePackDeploymentsAPI(
     }
 
     fun getLatestDeploymentSync(
-        id: UUID
+        id: UUID,
+        branch: String? = null
     ): ResourcePackDeploy? {
         return runBlocking {
-            getLatestRPDeployment(id)
+            getLatestRPDeployment(id, branch)
         }
     }
 

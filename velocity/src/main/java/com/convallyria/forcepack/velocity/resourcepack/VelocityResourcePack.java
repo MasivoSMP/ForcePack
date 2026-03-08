@@ -81,13 +81,22 @@ public final class VelocityResourcePack extends ResourcePack {
                 velocityPlugin.log("Unable to check global resource pack exclusion list as player is not in a server!?");
             }
         } else {
-            serverConfig = velocityPlugin.getConfig().getConfig("servers").getConfig(server);
+            if (group != null) {
+                VelocityConfig groupsRoot = velocityPlugin.getConfig().getConfig("groups");
+                serverConfig = groupsRoot == null ? null : groupsRoot.getConfig(group);
+            } else {
+                VelocityConfig serversRoot = velocityPlugin.getConfig().getConfig("servers");
+                serverConfig = serversRoot == null ? null : serversRoot.getConfig(server);
+            }
         }
 
         if (serverConfig != null) {
-            final String promptText = serverConfig.getConfig("resourcepack").getString("prompt");
-            final Component promptComponent = velocityPlugin.getMiniMessage().deserialize(promptText);
-            infoBuilder.setPrompt(promptComponent);
+            final VelocityConfig resourcePackConfig = serverConfig.getConfig("resourcepack");
+            final String promptText = resourcePackConfig == null ? null : resourcePackConfig.getString("prompt");
+            if (promptText != null) {
+                final Component promptComponent = velocityPlugin.getMiniMessage().deserialize(promptText);
+                infoBuilder.setPrompt(promptComponent);
+            }
         }
 
         final ResourcePackInfo built = infoBuilder.build();

@@ -41,6 +41,7 @@ public class ForcePackCommand {
         source.sendMessage(reloadMsg);
         if (sender != null) sender.sendMessage(reloadMsg);
         plugin.reloadConfig();
+        plugin.reloadSupabase();
         plugin.loadResourcePacks(sender);
 
         if (send) {
