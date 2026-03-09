@@ -20,6 +20,8 @@ class ResourcePackDeploymentsAPI(
             throw Exception("Supabase client is not initialized")
         }
 
+        this.conn.plugin.logger.info("Getting latest deployment for id $id (branch: $branch)")
+
         val rp = this.conn.client!!
             .from("resource_pack_deployments")
             .select(

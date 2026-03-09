@@ -137,5 +137,7 @@ debug = false
         enabled = true
         channel = "deploy:resourcepacks"
         event = "resourcepack_deployed"
+        # Set to true for private channels.
+        private = true
         reload-delay-ticks = 20
         send-to-online-players = true

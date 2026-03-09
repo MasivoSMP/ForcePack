@@ -7,6 +7,7 @@ import dev.vegui.api.ResourcePackDeploymentsAPI
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.broadcastFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,11 +30,14 @@ class SupabaseConnection(val plugin: ForcePackVelocity) {
     private val realtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var realtimeJob: Job? = null
     private val reloadQueued = AtomicBoolean(false)
+    private var subscribedChannelName: String? = null
+    private var subscribedEventName: String? = null
+    private var subscribedPrivateChannel: Boolean? = null
 
 
     init {
         loadConfig()
-        createClient();
+        createClient()
 
         this.resourcePackAPI = ResourcePackAPI(this)
         this.resourcePackDeploymentsAPI = ResourcePackDeploymentsAPI(this)
@@ -69,10 +73,35 @@ class SupabaseConnection(val plugin: ForcePackVelocity) {
     }
 
     suspend fun reload() {
-        loadConfig();
-        createClient();
+        val previousUrl = this.url
+        val previousKey = this.key
+        val previousChannelName = subscribedChannelName
+        val previousEventName = subscribedEventName
+        val previousPrivateChannel = subscribedPrivateChannel
+
+        loadConfig()
+
+        val nextChannelName = plugin.config.getString("supabase.realtime.channel", "deploy:resourcepacks")
+        val nextEventName = plugin.config.getString("supabase.realtime.event", "resourcepack_deployed")
+        val nextPrivateChannel = plugin.config.getBoolean("supabase.realtime.private", true)
+
+        val requiresReconnect =
+            client == null ||
+            previousUrl != this.url ||
+            previousKey != this.key ||
+            previousChannelName != nextChannelName ||
+            previousEventName != nextEventName ||
+            previousPrivateChannel != nextPrivateChannel
+
+        if (requiresReconnect) {
+            createClient()
+        }
+
         this.resourcePacksManager.reload()
-        startRealtimeSubscription()
+
+        if (requiresReconnect) {
+            startRealtimeSubscription()
+        }
     }
 
     fun initSync() {
@@ -92,27 +121,39 @@ class SupabaseConnection(val plugin: ForcePackVelocity) {
         val enabled = plugin.config.getBoolean("supabase.realtime.enabled", true)
         if (!enabled) {
             realtimeJob?.cancel()
+            subscribedChannelName = null
+            subscribedEventName = null
+            subscribedPrivateChannel = null
             return
         }
 
         val channelName = plugin.config.getString("supabase.realtime.channel", "deploy:resourcepacks")
         val eventName = plugin.config.getString("supabase.realtime.event", "resourcepack_deployed")
+        val privateChannel = plugin.config.getBoolean("supabase.realtime.private", true)
         realtimeJob?.cancel()
+        subscribedChannelName = channelName
+        subscribedEventName = eventName
+        subscribedPrivateChannel = privateChannel
         realtimeJob = realtimeScope.launch {
             runCatching {
                 val channel = supabaseClient.channel(channelName) {
+                    isPrivate = privateChannel
                     broadcast {
                         acknowledgeBroadcasts = false
                         receiveOwnBroadcasts = false
                     }
                 }
                 channel.subscribe(blockUntilSubscribed = true)
-                plugin.logger.info("Subscribed to Supabase realtime channel '{}' event '{}'.", channelName, eventName)
+                plugin.logger.info("Subscribed to Supabase realtime channel '{}' event '{}' (private={}).", channelName, eventName, privateChannel)
                 channel.broadcastFlow<JsonObject>(eventName).collectLatest { data ->
                     handleRealtimeDeploymentEvent(data)
                 }
             }.onFailure {
-                plugin.logger.error("Failed to subscribe to Supabase realtime channel '{}' event '{}': {}", channelName, eventName, it.message)
+                if (it is CancellationException) {
+                    plugin.log("Supabase realtime listener cancelled for channel '%s' event '%s'.", channelName, eventName)
+                } else {
+                    plugin.logger.error("Failed to subscribe to Supabase realtime channel '{}' event '{}': {}", channelName, eventName, it.message)
+                }
             }
         }
     }
@@ -142,7 +183,7 @@ class SupabaseConnection(val plugin: ForcePackVelocity) {
         val delayTicks = plugin.config.getLong("supabase.realtime.reload-delay-ticks", 20L)
         plugin.scheduler.executeDelayed({
             try {
-                plugin.reloadSupabase()
+                resourcePacksManager.reloadSync()
                 plugin.loadResourcePacks(null)
                 if (plugin.config.getBoolean("supabase.realtime.send-to-online-players", true)) {
                     for (player in plugin.server.allPlayers) {

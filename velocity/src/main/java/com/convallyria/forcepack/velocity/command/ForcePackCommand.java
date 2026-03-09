@@ -44,11 +44,15 @@ public class ForcePackCommand {
         plugin.reloadSupabase();
         plugin.loadResourcePacks(sender);
 
-        if (send) {
+        if (send && plugin.getPackHandler() != null) {
             for (Player player : plugin.getServer().getAllPlayers()) {
                 player.getCurrentServer().ifPresent(serverConnection ->
                         plugin.getPackHandler().setPack(player, serverConnection));
             }
+        } else if (send) {
+            Component skipMsg = Component.text("Pack handler is not initialized yet; skipping pack re-send. Check startup logs.", NamedTextColor.YELLOW);
+            source.sendMessage(skipMsg);
+            if (sender != null) sender.sendMessage(skipMsg);
         }
 
         Component doneMsg = Component.text("Done!").color(NamedTextColor.GREEN);

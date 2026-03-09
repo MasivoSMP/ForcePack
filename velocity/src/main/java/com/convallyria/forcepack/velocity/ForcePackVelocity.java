@@ -134,10 +134,10 @@ public class ForcePackVelocity implements ForcePackPlatform {
             }
         }
 
+        this.packHandler = new PackHandler(this);
         this.supabaseConnection = new SupabaseConnection(this);
         this.supabaseConnection.initSync();
 
-        this.packHandler = new PackHandler(this);
         this.loadResourcePacks(null);
         this.registerListeners();
         metricsFactory.make(this, 13678);
@@ -282,6 +282,18 @@ public class ForcePackVelocity implements ForcePackPlatform {
                     }
                     continue;
                 }
+
+                final String branchName = slugBranch.branch == null ? resolved.getDeployment().getBranch() : slugBranch.branch;
+                getLogger().info(
+                        "Applying Supabase resource pack {}@{} to {} '{}': deploymentId={} createdAt={} url={}",
+                        slugBranch.slug,
+                        branchName,
+                        typeName,
+                        name,
+                        resolved.getDeployment().getId(),
+                        resolved.getDeployment().getCreated_at(),
+                        resolved.getDeployment().getFile_url()
+                );
 
                 String fallbackUrl = getIndexedValue(fallbackUrls, i);
                 if (fallbackUrl == null || fallbackUrl.isEmpty()) {
@@ -443,6 +455,16 @@ public class ForcePackVelocity implements ForcePackPlatform {
                         }
                         continue;
                     }
+
+                    final String branchName = slugBranch.branch == null ? resolved.getDeployment().getBranch() : slugBranch.branch;
+                    getLogger().info(
+                            "Applying Supabase global resource pack {}@{}: deploymentId={} createdAt={} url={}",
+                            slugBranch.slug,
+                            branchName,
+                            resolved.getDeployment().getId(),
+                            resolved.getDeployment().getCreated_at(),
+                            resolved.getDeployment().getFile_url()
+                    );
 
                     this.registerGlobalResourcePack(config, id, resolved.getDeployment().getFile_url(), resolved.getDeployment().getFile_hash(), null, null, verifyPacks);
                 }
