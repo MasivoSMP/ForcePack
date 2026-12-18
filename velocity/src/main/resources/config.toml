@@ -56,6 +56,9 @@ debug = false
             message = "<color:#FF5555>The resource pack reload failed. Please try rejoining."
             commands = []
         [global-pack.actions.SUCCESSFUL]
+            # Optional per action (global, group or server). Only filters commands.
+            # Omit to allow all servers. An empty list disables commands.
+            # execute-only-on-servers = ["cola"]
             kick = false
             commands = []
 

@@ -51,6 +51,16 @@ public class VelocityConfig {
         return config.get(path) == null ? null : new VelocityConfig(config.get(path), file);
     }
 
+    public boolean allowsCommandsOn(String serverName) {
+        final Object allowed = config.get("execute-only-on-servers");
+        if (allowed == null) return true;
+        if (!(allowed instanceof List<?>)) return false;
+        for (Object server : (List<?>) allowed) {
+            if (server instanceof String && serverName.equalsIgnoreCase((String) server)) return true;
+        }
+        return false;
+    }
+
     public List<String> getStringList(String path) {
         return config.getOrElse(path, new ArrayList<>());
     }

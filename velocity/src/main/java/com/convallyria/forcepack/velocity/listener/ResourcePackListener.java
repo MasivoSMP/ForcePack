@@ -114,7 +114,7 @@ public class ResourcePackListener {
 
         final VelocityConfig actionsRoot = root.getConfig("actions");
         final VelocityConfig actions = actionsRoot == null ? null : actionsRoot.getConfig(status.name());
-        if (actions != null) {
+        if (actions != null && actions.allowsCommandsOn(serverName)) {
             for (String cmd : actions.getStringList("commands")) {
                 final CommandSource console = plugin.getServer().getConsoleCommandSource();
                 plugin.getServer().getCommandManager().executeAsync(console, cmd.replace("[player]", player.getUsername()));
